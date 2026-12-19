@@ -40,6 +40,10 @@ namespace EmoTracker.Data.AutoTracking
         // interpreter — must be re-cloned through the fork's cloner when
         // the segment forks (see ScriptManager.RewireForkedLuaSegment).
         LuaFunction mCallback;
+        // Last callback exception reported to the pack log. A throw leaves
+        // the segment dirty, so the next poll runs the callback again.
+        // The same exception is written once, until a call succeeds.
+        string mCallbackError;
 
         public LuaFunction Callback
         {
@@ -90,11 +94,19 @@ namespace EmoTracker.Data.AutoTracking
                     bool succeeded = result != null && result.Length > 0
                         && result[0] != null && !(result[0] is bool b && !b);
                     if (succeeded)
+                    {
                         Dirty = false;
+                        mCallbackError = null;
+                    }
                 }
                 catch (Exception ex)
                 {
+                    string text = ex.GetType().FullName + ": " + ex.Message;
+                    if (string.Equals(mCallbackError, text, StringComparison.Ordinal))
+                        return;
+
                     scripts.OutputException(ex);
+                    mCallbackError = text;
                 }
             });
         }
