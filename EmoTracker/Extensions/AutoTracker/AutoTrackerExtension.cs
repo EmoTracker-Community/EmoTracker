@@ -13,6 +13,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace EmoTracker.Extensions.AutoTracker
@@ -803,8 +804,25 @@ namespace EmoTracker.Extensions.AutoTracker
 
         // ---------- Memory polling ----------------------------------------
 
+        // One published poll. The timer does not start another while this
+        // run is still executing, and nothing clears the slot out from
+        // under it. The run removes itself when it finishes. When the
+        // generation advances, the worker leaves the next queued item
+        // where it is. An update already in progress still finishes, and
+        // Wait(1000) can return before that poll ends. A UI post must not
+        // be what releases the next poll: if that post never runs, every
+        // later tick returns immediately and the segment buffers stay on
+        // the last good read.
+        sealed class MemoryPoll
+        {
+            public int Generation;
+            public Task Task;
+        }
+
+        readonly object mPollGate = new object();
+        int mPollGeneration;
         System.Timers.Timer mUpdateTimer;
-        Task mActiveUpdateTask = null;
+        MemoryPoll mActivePoll;
 
         void BootTimer()
         {
@@ -825,13 +843,21 @@ namespace EmoTracker.Extensions.AutoTracker
             }
         }
 
-        private bool HasPendingMemoryUpdate() => mActiveUpdateTask != null;
+        private bool HasPendingMemoryUpdate()
+        {
+            MemoryPoll poll = Volatile.Read(ref mActivePoll);
+            return poll != null && poll.Task != null && !poll.Task.IsCompleted;
+        }
 
         public void WaitForPendingMemoryUpdate()
         {
-            if (mActiveUpdateTask != null)
-                mActiveUpdateTask.Wait(1000);
-            mActiveUpdateTask = null;
+            // Stop, clear, and provider changes land here. The running poll
+            // keeps the slot, but it is no longer the published generation,
+            // so it does not take another item off the queue.
+            Interlocked.Increment(ref mPollGeneration);
+            MemoryPoll poll = Volatile.Read(ref mActivePoll);
+            if (poll?.Task != null && !poll.Task.IsCompleted)
+                poll.Task.Wait(1000);
         }
 
         private void UpdateMemoryHooks(object sender, EventArgs e)
@@ -880,38 +906,67 @@ namespace EmoTracker.Extensions.AutoTracker
                     return;
                 }
 
-                mActiveUpdateTask = Task.Run(() =>
+                lock (mPollGate)
                 {
-                    bool bError = false;
-                    try
-                    {
-                        int countAtStart = GetPendingMemoryUpdateCount();
-                        Stopwatch sw = new Stopwatch();
-                        sw.Start();
+                    MemoryPoll running = Volatile.Read(ref mActivePoll);
+                    if (running != null && running.Task != null && !running.Task.IsCompleted)
+                        return;
 
-                        int count = 0;
-                        while (count < countAtStart && sw.ElapsedMilliseconds < 30)
+                    if (running != null)
+                        Volatile.Write(ref mActivePoll, null);
+
+                    int generation = Interlocked.Increment(ref mPollGeneration);
+                    MemoryPoll poll = new MemoryPoll { Generation = generation };
+                    poll.Task = new Task(() =>
+                    {
+                        bool bError = false;
+                        try
                         {
-                            IUpdateWithConnector update = PopPendingMemoryUpdate();
-                            if (update != null)
+                            int countAtStart = GetPendingMemoryUpdateCount();
+                            Stopwatch sw = new Stopwatch();
+                            sw.Start();
+
+                            int count = 0;
+                            while (count < countAtStart && sw.ElapsedMilliseconds < 30)
                             {
+                                // A newer poll owns the results. Leave the
+                                // queue entry for that poll.
+                                if (Volatile.Read(ref mPollGeneration) != poll.Generation)
+                                    break;
+
+                                IUpdateWithConnector update = PopPendingMemoryUpdate();
+                                if (update == null)
+                                    break;
+
                                 if (update.UpdateWithConnector(providerInstance, game) != MemoryUpdateResult.Success)
                                     bError = true;
                                 ++count;
                             }
-                            else
-                                break;
                         }
-                    }
-                    finally
-                    {
-                        Dispatch.BeginInvoke(() =>
+                        finally
                         {
-                            Error = bError;
-                            mActiveUpdateTask = null;
-                        });
-                    }
-                });
+                            Interlocked.CompareExchange(ref mActivePoll, null, poll);
+                            if (Volatile.Read(ref mPollGeneration) == poll.Generation)
+                            {
+                                bool reportedError = bError;
+                                try
+                                {
+                                    Dispatch.BeginInvoke(() =>
+                                    {
+                                        try { Error = reportedError; }
+                                        catch { }
+                                    });
+                                }
+                                catch
+                                {
+                                }
+                            }
+                        }
+                    });
+
+                    Volatile.Write(ref mActivePoll, poll);
+                    poll.Task.Start();
+                }
             }
         }
 
