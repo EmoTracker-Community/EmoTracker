@@ -67,7 +67,7 @@ namespace EmoTracker.Data.Packages
         Version mVersion;
         Version mLayoutEngineVersion;
         GamePlatform mPlatform;
-        bool mUnsafe = true;
+        bool mUnsafe = false;
         List<string> mAutoTrackerProviders = new List<string>();
 
         ObservableCollection<IGamePackageVariant> mAvailableVariants = new ObservableCollection<IGamePackageVariant>();
