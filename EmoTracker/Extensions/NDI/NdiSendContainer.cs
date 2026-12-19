@@ -68,6 +68,29 @@ namespace EmoTracker.Extensions.NDI
             set => SetValue(NdiFrameRateDenominatorProperty, value);
         }
 
+        /// <summary>
+        /// Time between captures.  <see cref="NdiFrameRateNumerator"/> and
+        /// <see cref="NdiFrameRateDenominator"/> are also copied into each NDI
+        /// frame header; the header does not pace anything by itself.  The
+        /// internal capture timer and <see cref="HiddenBroadcastWindow"/> both
+        /// wait this long between frames.  Values below 1 fps are clamped up.
+        /// </summary>
+        internal TimeSpan CaptureInterval
+        {
+            get
+            {
+                int denominator = NdiFrameRateDenominator;
+                if (denominator < 1)
+                    denominator = 1;
+
+                double fps = NdiFrameRateNumerator / (double)denominator;
+                if (fps < 1.0)
+                    fps = 1.0;
+
+                return TimeSpan.FromSeconds(1.0 / fps);
+            }
+        }
+
         public static readonly StyledProperty<int> NdiIntegerScaleProperty =
             AvaloniaProperty.Register<NdiSendContainer, int>(nameof(NdiIntegerScale), 1);
 
@@ -123,10 +146,9 @@ namespace EmoTracker.Extensions.NDI
         /// This exists for the <see cref="HiddenBroadcastWindow"/> case: an off-screen
         /// window doesn't participate in Avalonia's render loop, so its own
         /// DispatcherTimer ticks can't produce valid composition snapshots (no render
-        /// pulse has ever updated the visual tree).  The hidden window instead hooks
-        /// into the visible main window's <c>RequestAnimationFrame</c>, which fires
-        /// whenever the compositor is actively rendering it (i.e. whenever tracker
-        /// state changes).
+        /// pulse has ever updated the visual tree).  The hidden window instead asks
+        /// the visible main window for animation frames, waiting
+        /// <see cref="CaptureInterval"/> between requests.
         ///
         /// Must be set before the control is attached to the visual tree.
         /// </summary>
@@ -208,13 +230,12 @@ namespace EmoTracker.Extensions.NDI
 
         // Cache of the most recent successfully sent frame, used to keep the NDI
         // feed alive when the capture pipeline is idle.  Receivers like OBS will
-        // declare an NDI source dead if no frames arrive for several seconds; the
-        // hidden background broadcast window's capture loop is driven by the main
-        // window's RequestAnimationFrame, which stops firing during long periods
-        // of user inactivity (see issue #92).  When the send thread times out
-        // waiting for a new frame, it re-transmits this cached frame so the feed
-        // never goes silent.  Only the send thread reads/writes these fields, so
-        // no synchronization is needed.
+        // declare an NDI source dead if no frames arrive for several seconds
+        // (see issue #92).  Captures can still pause: no receiver, a failed
+        // snapshot, or a frame interval longer than this wait.  When the send
+        // thread times out waiting for a new frame, it re-transmits this cached
+        // frame so the feed never goes silent.  Only the send thread reads or
+        // writes these fields, so no synchronization is needed.
         private byte[] _lastSentPixels;
         private int _lastSentWidth;
         private int _lastSentHeight;
@@ -335,7 +356,7 @@ namespace EmoTracker.Extensions.NDI
         // source.  This exists solely to detect receiver-count transitions while
         // the external driver is idle — too fast wastes CPU, too slow adds
         // perceptible latency to the "OBS just connected" state change.
-        private const double ExternalDriverPollIntervalMs = 250.0;
+        internal const double ExternalDriverPollIntervalMs = 250.0;
 
         // Throttle for "_sendInstancePtr was zero when TriggerCaptureAsync ran"
         // warnings so a persistent bug doesn't flood the log at 4 Hz.
@@ -385,8 +406,7 @@ namespace EmoTracker.Extensions.NDI
             }
             else
             {
-                double fps = NdiFrameRateNumerator / (double)NdiFrameRateDenominator;
-                intervalMs = 1000.0 / Math.Max(fps, 1.0);
+                intervalMs = CaptureInterval.TotalMilliseconds;
             }
 
             _captureTimer = new DispatcherTimer
@@ -399,7 +419,38 @@ namespace EmoTracker.Extensions.NDI
 
         private async void OnCaptureTick(object sender, EventArgs e)
         {
+            // The external driver is HiddenBroadcastWindow, which already
+            // captures on its own clock.  This tick only notices a receiver
+            // connecting or leaving.  Capturing here would ignore
+            // CaptureInterval.  The animation-frame loop is what produces a
+            // usable snapshot; a timer tick on the hidden window does not.
+            if (UseExternalCaptureDriver)
+            {
+                PollReceivers();
+                return;
+            }
+
             await TriggerCaptureAsync();
+        }
+
+        // Returns true when at least one receiver is connected.  False covers
+        // "nobody is listening", a missing sender, and a disposed container.
+        private bool PollReceivers()
+        {
+            if (_disposed)
+                return false;
+
+            if (_sendInstancePtr == IntPtr.Zero)
+            {
+                // The external-driver poll runs at 250ms.  Without this
+                // throttle a stuck sender would log on every tick.
+                LogSenderMissingWarning();
+                return false;
+            }
+
+            bool hasReceivers = NDIlib.send_get_no_connections(_sendInstancePtr, 0) > 0;
+            IsSendPaused = !hasReceivers;
+            return hasReceivers;
         }
 
         /// <summary>
@@ -408,30 +459,20 @@ namespace EmoTracker.Extensions.NDI
         /// overlapping calls collapse to a single capture.
         ///
         /// For the internally-timer-driven case this is called automatically by the
-        /// DispatcherTimer.  For the <see cref="UseExternalCaptureDriver"/> case
-        /// (HiddenBroadcastWindow), an external driver calls this from the main
-        /// window's RequestAnimationFrame so captures align with the compositor's
-        /// actual render cycle rather than a dead off-screen tree.
+        /// DispatcherTimer, which is already spaced to <see cref="CaptureInterval"/>.
+        /// For the <see cref="UseExternalCaptureDriver"/> case
+        /// (HiddenBroadcastWindow), the hidden window calls this from the main
+        /// window's RequestAnimationFrame, and it waits <see cref="CaptureInterval"/>
+        /// before asking for the next frame.
         /// </summary>
         public async Task TriggerCaptureAsync()
         {
             if (_captureInProgress || _disposed)
                 return;
 
-            if (_sendInstancePtr == IntPtr.Zero)
-            {
-                // Warn once per ~5s so we don't flood the log if this is a
-                // persistent bug; ticks fire at 250ms in the external-driver
-                // path, which would be 20 log entries per second otherwise.
-                LogSenderMissingWarning();
-                return;
-            }
-
-            // Update send-paused state based on live receiver count.
-            bool hasReceivers = NDIlib.send_get_no_connections(_sendInstancePtr, 0) > 0;
-            IsSendPaused = !hasReceivers;
-
-            if (!hasReceivers)
+            // No receiver, no sender, or already disposed.  PollReceivers
+            // updates IsSendPaused and throttles the missing-sender warning.
+            if (!PollReceivers())
                 return;
 
             // Force a synchronous layout pass on this subtree so Bounds reflect the
