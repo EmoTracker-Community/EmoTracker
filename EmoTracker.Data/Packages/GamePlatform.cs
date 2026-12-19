@@ -15,6 +15,7 @@ namespace EmoTracker.Data.Packages
         Gameboy,
         GBA,
         Gamecube,
-        Genesis
+        Genesis,
+        PC
     }
 }

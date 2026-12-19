@@ -239,6 +239,8 @@ namespace EmoTracker.Extensions.McpServer.Tools
                             segments.Add(new { name = s.Name, address = s.StartAddress.ToString("X6"), size = s.Length });
                         foreach (var t in scripts.MemoryTimers)
                             segments.Add(new { name = t.Name, timer = true });
+                        foreach (var watch in scripts.VariableWatches)
+                            segments.Add(new { name = watch.Name, variables = watch.VariableNames });
                     }
 
                     return JsonSerializer.Serialize(new

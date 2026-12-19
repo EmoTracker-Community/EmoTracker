@@ -80,6 +80,7 @@
   <!-- gRPC proto compilation for SNI provider -->
   <ItemGroup>
     <Protobuf Include="Providers\SNI\Protos\sni.proto" GrpcServices="Client" ProtoRoot="Providers\SNI\Protos" />
+    <Protobuf Include="Providers\PCI\Protos\pci.proto" GrpcServices="Client" ProtoRoot="Providers\PCI\Protos" />
   </ItemGroup>
 
 </Project>

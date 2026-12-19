@@ -16,6 +16,8 @@ namespace EmoTracker.Data.AutoTracking
 
         public abstract IAutoTrackingDevice DefaultDevice { get; set; }
 
+        public virtual bool CanConnectWithoutDevice => false;
+
         public abstract IReadOnlyList<IProviderOption> Options { get; }
         public abstract IReadOnlyList<IProviderOperation> Operations { get; }
 
