@@ -255,6 +255,11 @@ namespace EmoTracker.Data.AutoTracking
 
                 if (mLastUpdate.ToBinary() != 0)
                 {
+                    // A backwards clock would otherwise skip this segment
+                    // until wall time catches the stamp.
+                    if (mLastUpdate > now)
+                        return true;
+
                     if ((now - mLastUpdate).CompareTo(TimeSpan.FromMilliseconds(Period)) < 0)
                         return false;
                 }

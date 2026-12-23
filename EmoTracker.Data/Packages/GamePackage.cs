@@ -1,4 +1,5 @@
 ﻿using EmoTracker.Core;
+using EmoTracker.Data.AutoTracking;
 using EmoTracker.Data.JSON;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -67,8 +68,12 @@ namespace EmoTracker.Data.Packages
         Version mVersion;
         Version mLayoutEngineVersion;
         GamePlatform mPlatform;
-        bool mUnsafe = true;
+        bool mUnsafe = false;
         List<string> mAutoTrackerProviders = new List<string>();
+        string mProcessName;
+        List<string> mProcessNames = new List<string>();
+        PcMemoryMap mMemoryMap;
+        string mMemoryMapError;
 
         ObservableCollection<IGamePackageVariant> mAvailableVariants = new ObservableCollection<IGamePackageVariant>();
 
@@ -139,6 +144,14 @@ namespace EmoTracker.Data.Packages
         public bool FlaggedAsUnsafe { get { return mUnsafe; } }
 
         public IReadOnlyList<string> AutoTrackerProviders { get { return mAutoTrackerProviders; } }
+
+        public string ProcessName { get { return mProcessName; } }
+
+        public IReadOnlyList<string> ProcessNames { get { return mProcessNames; } }
+
+        public PcMemoryMap MemoryMap { get { return mMemoryMap; } }
+
+        public string MemoryMapError { get { return mMemoryMapError; } }
 
         string IGamePackage.OverridePath { get { return OverridePath; } }
 
@@ -291,6 +304,8 @@ namespace EmoTracker.Data.Packages
 
                                 Version.TryParse(manifest.GetValue<string>("layout_engine_version"), out mLayoutEngineVersion);
 
+                                mProcessName = manifest.GetValue<string>("process_name");
+
                                 JArray autoTrackerProviders = manifest.GetValue<JArray>("auto_tracker_providers");
                                 if (autoTrackerProviders != null)
                                 {
@@ -325,6 +340,8 @@ namespace EmoTracker.Data.Packages
                                         }
                                     }
                                 }
+
+                                LoadMemoryMap();
                             }
                         }
                     }
@@ -332,6 +349,60 @@ namespace EmoTracker.Data.Packages
             }
             catch
             {
+            }
+        }
+
+        void LoadMemoryMap()
+        {
+            mMemoryMap = null;
+            mMemoryMapError = null;
+
+            try
+            {
+                using (Stream stream = Open("memory.json"))
+                {
+                    if (stream == null)
+                        return;
+
+                    using (var reader = new StreamReader(stream))
+                    {
+                        if (!PcMemoryMap.TryParse(reader.ReadToEnd(), out PcMemoryMap map, out string error))
+                        {
+                            mMemoryMapError = error;
+                            return;
+                        }
+
+                        mMemoryMap = map;
+                        if (!string.IsNullOrWhiteSpace(mProcessName))
+                        {
+                            mProcessNames.Clear();
+                            mProcessNames.Add(mProcessName.Trim());
+                        }
+                        else if (map.Processes != null && map.Processes.Count > 0)
+                        {
+                            mProcessNames.Clear();
+                            for (int i = 0; i < map.Processes.Count; i++)
+                            {
+                                string name = map.Processes[i];
+                                if (!string.IsNullOrWhiteSpace(name))
+                                    mProcessNames.Add(name);
+                            }
+
+                            if (mProcessNames.Count == 1)
+                                mProcessName = mProcessNames[0];
+                        }
+                        else if (!string.IsNullOrWhiteSpace(map.Process))
+                        {
+                            mProcessName = map.Process.Trim();
+                            mProcessNames.Clear();
+                            mProcessNames.Add(mProcessName);
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                mMemoryMapError = ex.Message;
             }
         }
 

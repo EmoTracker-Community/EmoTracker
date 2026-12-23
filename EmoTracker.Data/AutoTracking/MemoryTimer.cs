@@ -41,6 +41,9 @@ namespace EmoTracker.Data.AutoTracking
             {
                 if (mLastUpdate.ToBinary() != 0)
                 {
+                    if (mLastUpdate > now)
+                        return true;
+
                     if ((now - mLastUpdate).CompareTo(TimeSpan.FromMilliseconds(Period)) < 0)
                         return false;
                 }

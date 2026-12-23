@@ -1,4 +1,5 @@
-﻿using EmoTracker.Data.Packages;
+﻿using EmoTracker.Data.AutoTracking;
+using EmoTracker.Data.Packages;
 using System;
 using System.Collections.Generic;
 
@@ -25,6 +26,28 @@ namespace EmoTracker.Data
         bool FlaggedAsUnsafe { get; }
 
         IReadOnlyList<string> AutoTrackerProviders { get; }
+
+        /// <summary>
+        /// One executable a PC pack attaches to. Comes from manifest
+        /// <c>process_name</c>, or from <c>memory.json</c> when that file
+        /// names exactly one executable. Null when the pack names several
+        /// or names none. <see cref="ProcessNames"/> is the full list.
+        /// </summary>
+        string ProcessName { get; }
+
+        /// <summary>
+        /// Executables a PC pack attaches to. Manifest <c>process_name</c>
+        /// is this list when it is set. Otherwise the list is
+        /// <c>memory.json</c> <c>processes</c>, plus <c>process</c> when
+        /// that string is also set. Empty when the pack names none.
+        /// </summary>
+        IReadOnlyList<string> ProcessNames { get; }
+
+        /// <summary>
+        /// Named values from the pack's <c>memory.json</c>. Null when the
+        /// pack has no memory map.
+        /// </summary>
+        PcMemoryMap MemoryMap { get; }
 
         IGamePackageSource Source { get; }
 

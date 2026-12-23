@@ -2,10 +2,12 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
+using Avalonia.Threading;
 using EmoTracker.Extensions;
 using Serilog;
 using System;
 using System.ComponentModel;
+using System.Diagnostics;
 
 namespace EmoTracker.Extensions.NDI
 {
@@ -26,11 +28,15 @@ namespace EmoTracker.Extensions.NDI
     ///
     /// Capture driver: an off-screen window does NOT participate in Avalonia's
     /// render loop on its own, so its DispatcherTimer ticks can never produce a
-    /// valid composition snapshot.  Instead, we drive captures from the main
-    /// window's <see cref="TopLevel.RequestAnimationFrame"/>: every time the
-    /// compositor renders the main window (which happens whenever tracker state
-    /// changes), we trigger a capture on our NdiSendContainer.  This naturally
-    /// aligns NDI frames with real state changes.
+    /// valid composition snapshot.  Instead, we ask the visible main window for
+    /// one animation frame at a time via <see cref="TopLevel.RequestAnimationFrame"/>
+    /// and capture on that callback.  The next request waits
+    /// <see cref="NdiSendContainer.CaptureInterval"/>, which is
+    /// <c>ndi_frame_rate</c>.  That value is also written into the NDI frame
+    /// header, but the header alone does not pace this loop.  Re-requesting
+    /// immediately does not add screen flips either: Avalonia 11.3.3 skips the
+    /// draw when the scene is unchanged, and the callback still runs, so an
+    /// unpaced loop only keeps the UI thread in a render pass.
     ///
     /// Cross-platform notes:
     ///  * Windows (tested): off-screen positioning + Opacity=0.01 works
@@ -138,6 +144,7 @@ namespace EmoTracker.Extensions.NDI
         protected override void OnClosing(WindowClosingEventArgs e)
         {
             _renderLoopActive = false;
+            _paceTimer?.Stop();
             _renderDriver = null;
             Opened -= OnOpened;
             if (_hostContext != null)
@@ -178,7 +185,20 @@ namespace EmoTracker.Extensions.NDI
 
         // ----------------------------------------------------------------------
         // Render-driven capture loop
+        //
+        // Each RequestAnimationFrame schedules one callback on the main window's
+        // next render pass.  The callback captures, then this loop waits out
+        // CaptureInterval before asking again.  While no receiver is connected
+        // the wait is the slower receiver poll instead, so an idle source does
+        // not keep scheduling render passes at the full frame rate.  The wait
+        // is measured from the start of the tick, so a slow snapshot shortens
+        // the pause instead of stacking on top of it.
         // ----------------------------------------------------------------------
+
+        private DispatcherTimer _paceTimer;
+        private readonly Stopwatch _paceClock = Stopwatch.StartNew();
+        private TimeSpan _lastRenderTick;
+        private bool _haveRenderTick;
 
         private void StartRenderTickLoop()
         {
@@ -199,13 +219,67 @@ namespace EmoTracker.Extensions.NDI
             if (!_renderLoopActive || _renderDriver == null)
                 return;
 
+            TimeSpan wait = TimeUntilNextFrameRequest();
+            if (wait <= TimeSpan.Zero)
+            {
+                _paceTimer?.Stop();
+                _renderDriver.RequestAnimationFrame(_ => OnRenderTick());
+                return;
+            }
+
+            if (_paceTimer == null)
+            {
+                _paceTimer = new DispatcherTimer(DispatcherPriority.Render);
+                _paceTimer.Tick += OnPaceTimerTick;
+            }
+            else
+            {
+                _paceTimer.Stop();
+            }
+
+            _paceTimer.Interval = wait;
+            _paceTimer.Start();
+        }
+
+        private void OnPaceTimerTick(object sender, EventArgs e)
+        {
+            // DispatcherTimer restarts itself when the tick returns if it is
+            // still enabled.  This wait is one-shot; the next one is computed
+            // after the capture.
+            _paceTimer.Stop();
+            if (!_renderLoopActive || _renderDriver == null)
+                return;
+
             _renderDriver.RequestAnimationFrame(_ => OnRenderTick());
+        }
+
+        private TimeSpan TimeUntilNextFrameRequest()
+        {
+            if (!_haveRenderTick)
+                return TimeSpan.Zero;
+
+            TimeSpan elapsed = _paceClock.Elapsed - _lastRenderTick;
+            // IsSendPaused is updated by the capture call that just finished.
+            // With no receiver there is nothing to snapshot, so wait out the
+            // same poll the container uses to notice OBS connecting.
+            TimeSpan interval = NDIHost.IsSendPaused
+                ? TimeSpan.FromMilliseconds(NdiSendContainer.ExternalDriverPollIntervalMs)
+                : NDIHost.CaptureInterval;
+            TimeSpan wait = interval - elapsed;
+            // DispatcherTimer truncates to whole milliseconds.  A shorter wait
+            // would arm a 0ms timer and run again inside the same tick.
+            if (wait < TimeSpan.FromMilliseconds(1))
+                return TimeSpan.Zero;
+            return wait;
         }
 
         private async void OnRenderTick()
         {
             if (!_renderLoopActive)
                 return;
+
+            _lastRenderTick = _paceClock.Elapsed;
+            _haveRenderTick = true;
 
             try
             {
@@ -218,8 +292,8 @@ namespace EmoTracker.Extensions.NDI
             }
             finally
             {
-                // Re-register for the next render frame.  Even on failure we want
-                // the loop to keep going so a transient glitch doesn't stop NDI.
+                // Re-arm even when this capture failed, so one bad frame does not
+                // stop the feed.
                 ScheduleNextRenderTick();
             }
         }

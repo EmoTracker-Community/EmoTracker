@@ -778,6 +778,13 @@ end
         readonly List<AutoTracking.MemoryTimer> mMemoryTimers = new();
         public IReadOnlyList<AutoTracking.MemoryTimer> MemoryTimers => mMemoryTimers;
 
+        // Named PC-memory values. Pack scripts register these with
+        // AddVariableWatch. The autotracker polls them beside the byte
+        // segments. A fork copies the list and rewires the Lua callback
+        // the same way it rewires a memory segment.
+        readonly List<AutoTracking.LuaVariableWatch> mVariableWatches = new();
+        public IReadOnlyList<AutoTracking.LuaVariableWatch> VariableWatches => mVariableWatches;
+
         /// <summary>
         /// The <see cref="ScriptManager"/> this manager was forked from, or
         /// null if this manager was never the destination of a clone (e.g.
@@ -1144,6 +1151,15 @@ end
             mMemoryTimers.Clear();
             if (timersHadEntries)
                 NotifyPropertyChanged(nameof(MemoryTimers));
+
+            bool watchesHadEntries = mVariableWatches.Count > 0;
+            foreach (var watch in mVariableWatches)
+            {
+                try { watch.Dispose(); } catch { /* defensive */ }
+            }
+            mVariableWatches.Clear();
+            if (watchesHadEntries)
+                NotifyPropertyChanged(nameof(VariableWatches));
 
             // mExpressionCache is a per-state cache of provider-count
             // results keyed on Lua-callable codes. After Reset the codes
@@ -1529,6 +1545,137 @@ end
         }
 
         /// <summary>
+        /// Pack entry point for <c>ScriptHost:AddVariableWatch(name, names, callback[, period])</c>.
+        /// <paramref name="variables"/> is a Lua array of names declared in
+        /// the pack's memory.json. The callback is
+        /// <c>function(store, changedNames)</c>. <c>store:ReadVariable(name)</c>
+        /// returns the latest integer or number. A memory.json variable with
+        /// <c>size</c> returns a byte range: <c>value.Length</c> and
+        /// <c>value:Get(index)</c> with a 1-based index. Returns the watch name.
+        /// </summary>
+        public string AddVariableWatch(string name, LuaTable variables, LuaFunction callback, int period = 250)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+                name = "variables";
+
+            var names = ReadVariableNames(variables);
+            for (int i = mVariableWatches.Count - 1; i >= 0; i--)
+            {
+                if (!string.Equals(mVariableWatches[i].Name, name, StringComparison.Ordinal))
+                    continue;
+
+                mVariableWatches[i].Dispose();
+                mVariableWatches.RemoveAt(i);
+            }
+
+            var watch = new AutoTracking.LuaVariableWatch(name, names, period);
+            watch.State = this.OwnerState as Sessions.TrackerState;
+            watch.Callback = callback;
+            mVariableWatches.Add(watch);
+            NotifyPropertyChanged(nameof(VariableWatches));
+
+            var package = watch.State?.PackageInstance?.GamePackage as Packages.GamePackage;
+            if (package == null || package.MemoryMap == null)
+            {
+                if (!string.IsNullOrEmpty(package?.MemoryMapError))
+                    OutputError("memory.json: {0}", package.MemoryMapError);
+                else
+                    OutputError("AddVariableWatch(\"{0}\") needs a memory.json in the pack.", name);
+            }
+            else
+            {
+                for (int i = 0; i < names.Count; i++)
+                {
+                    if (package.MemoryMap.Find(names[i]) == null)
+                        OutputError("AddVariableWatch(\"{0}\") names \"{1}\", which is not in memory.json.", name, names[i]);
+                }
+            }
+
+            return name;
+        }
+
+        public bool RemoveVariableWatch(string name)
+        {
+            for (int i = 0; i < mVariableWatches.Count; i++)
+            {
+                if (!string.Equals(mVariableWatches[i].Name, name, StringComparison.Ordinal))
+                    continue;
+
+                mVariableWatches[i].Dispose();
+                mVariableWatches.RemoveAt(i);
+                NotifyPropertyChanged(nameof(VariableWatches));
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Invokes a variable-watch callback with a 1-based Lua array of the
+        /// names that changed. Called on the UI thread by
+        /// <see cref="AutoTracking.LuaVariableWatch"/>.
+        /// </summary>
+        [NLua.LuaHide]
+        internal object[] RaiseVariableWatch(LuaFunction callback, AutoTracking.VariableStore store, IReadOnlyList<string> changed)
+        {
+            if (mLua == null || callback == null)
+                return null;
+
+            LuaTable table = null;
+            try
+            {
+                object[] created = mLua.DoString("return {}");
+                if (created != null && created.Length > 0)
+                    table = created[0] as LuaTable;
+
+                if (table != null && changed != null)
+                {
+                    for (int i = 0; i < changed.Count; i++)
+                        table[i + 1] = changed[i];
+                }
+
+                return SafeCall(callback, store, table);
+            }
+            finally
+            {
+                try { table?.Dispose(); } catch { /* defensive */ }
+            }
+        }
+
+        static List<string> ReadVariableNames(LuaTable table)
+        {
+            var pairs = new List<KeyValuePair<long, string>>();
+            if (table == null)
+                return new List<string>();
+
+            long fallback = 0;
+            foreach (object key in table.Keys)
+            {
+                string entry = table[key] as string;
+                if (string.IsNullOrWhiteSpace(entry))
+                    continue;
+
+                long order;
+                if (key is long asLong)
+                    order = asLong;
+                else if (key is int asInt)
+                    order = asInt;
+                else if (key is double asDouble)
+                    order = (long)asDouble;
+                else
+                    order = fallback++;
+
+                pairs.Add(new KeyValuePair<long, string>(order, entry));
+            }
+
+            pairs.Sort((a, b) => a.Key.CompareTo(b.Key));
+            var names = new List<string>(pairs.Count);
+            for (int i = 0; i < pairs.Count; i++)
+                names.Add(pairs[i].Value);
+            return names;
+        }
+
+        /// <summary>
         /// Phase 7.13 fork-time hook: adds an already-forked
         /// <see cref="LuaMemorySegment"/> (produced by
         /// <see cref="MemorySegment.Fork"/> on the source) to this
@@ -1559,6 +1706,24 @@ end
             if (ForkCloner == null) return;
             if (srcSegment.Callback == null) return;
             forkSegment.Callback = ForkCloner.CloneValue(srcSegment.Callback) as LuaFunction;
+        }
+
+        internal void AdoptForkedVariableWatch(AutoTracking.LuaVariableWatch watch)
+        {
+            if (watch == null)
+                return;
+
+            watch.State = this.OwnerState as Sessions.TrackerState;
+            mVariableWatches.Add(watch);
+            NotifyPropertyChanged(nameof(VariableWatches));
+        }
+
+        internal void RewireForkedVariableWatch(AutoTracking.LuaVariableWatch forkWatch, AutoTracking.LuaVariableWatch srcWatch)
+        {
+            if (forkWatch == null || srcWatch == null || ForkCloner == null || srcWatch.Callback == null)
+                return;
+
+            forkWatch.Callback = ForkCloner.CloneValue(srcWatch.Callback) as LuaFunction;
         }
 
         public INotificationService NotificationService

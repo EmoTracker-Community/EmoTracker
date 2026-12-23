@@ -71,7 +71,7 @@ namespace EmoTracker.Extensions.AutoTracker
             _extension != null &&
             _extension.ActiveProvider == null &&
             _extension.SelectedProvider != null &&
-            _extension.SelectedProvider.DefaultDevice != null;
+            (_extension.SelectedProvider.DefaultDevice != null || _extension.SelectedProvider.CanConnectWithoutDevice);
 
         private void StartPulse()
         {

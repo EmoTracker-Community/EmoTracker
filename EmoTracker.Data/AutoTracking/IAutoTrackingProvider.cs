@@ -18,6 +18,11 @@ namespace EmoTracker.Data.AutoTracking
         // Default device — all provider-level read/write/connect calls delegate to this device
         IAutoTrackingDevice DefaultDevice { get; set; }
 
+        // True when Start may run before any device exists. The provider keeps looking
+        // for a device and connects it when one shows up (PC: PCI is running but has
+        // no process attached yet).
+        bool CanConnectWithoutDevice { get; }
+
         // Provider-level connection lifecycle (delegates to DefaultDevice)
         Task ConnectAsync();
         Task DisconnectAsync();

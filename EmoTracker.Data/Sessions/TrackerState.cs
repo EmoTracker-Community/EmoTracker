@@ -566,6 +566,12 @@ namespace EmoTracker.Data.Sessions
                 modelIdentityMap[srcSeg] = forkSeg;
             }
 
+            // Variable watches are not model objects. Packs keep the name
+            // string AddVariableWatch returns, so the fork only needs its
+            // own watch list and a callback bound to its interpreter.
+            foreach (var srcWatch in this.Scripts.VariableWatches)
+                copy.Scripts.AdoptForkedVariableWatch(srcWatch.CreateForkShell());
+
             copy.Scripts.BootstrapInterpreter();
             copy.Scripts.RunCloneFrom(this.Scripts, modelIdentityMap);
             // Carry the source's developer-terminal scrollback across
@@ -598,6 +604,12 @@ namespace EmoTracker.Data.Sessions
                     copy.Scripts.RewireForkedLuaSegment(forkSeg, srcSeg);
                 }
             }
+
+            var srcWatches = this.Scripts.VariableWatches;
+            var forkWatches = copy.Scripts.VariableWatches;
+            int watchCount = Math.Min(srcWatches.Count, forkWatches.Count);
+            for (int i = 0; i < watchCount; i++)
+                copy.Scripts.RewireForkedVariableWatch(forkWatches[i], srcWatches[i]);
 
             // BuildCodeIndex now that every LuaItem on the fork has its
             // GetAllProvidedCodesFunc callback wired by the rewire pass
