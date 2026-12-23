@@ -19,6 +19,9 @@
       compiled snippets and asserts on its output.
     -->
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.11.0" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+    <PackageReference Include="Avalonia.Headless" Version="11.3.3" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.3" />
   </ItemGroup>
 
   <ItemGroup>

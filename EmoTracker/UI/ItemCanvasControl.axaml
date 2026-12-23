@@ -1,0 +1,29 @@
+<UserControl x:Class="EmoTracker.UI.ItemCanvasControl"
+             xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:EmoTracker.UI"
+             xmlns:controls="clr-namespace:EmoTracker.UI.Controls;assembly=EmoTracker.UI"
+             xmlns:converters="clr-namespace:EmoTracker.UI.Converters;assembly=EmoTracker.UI">
+    <ItemsControl ItemsSource="{Binding Items}" ClipToBounds="False">
+        <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+                <controls:ItemCanvasPanel />
+            </ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+        <ItemsControl.ItemContainerTheme>
+            <ControlTheme TargetType="ContentPresenter">
+                <Setter Property="(Canvas.Left)" Value="{Binding X}" />
+                <Setter Property="(Canvas.Top)" Value="{Binding Y}" />
+            </ControlTheme>
+        </ItemsControl.ItemContainerTheme>
+        <ItemsControl.ItemTemplate>
+            <DataTemplate>
+                <local:TrackableItemControl DataContext="{Binding Item}"
+                    Margin="{Binding DataContext.ItemMargin, RelativeSource={RelativeSource AncestorType=local:ItemCanvasControl}, Converter={x:Static converters:StringToThicknessConverter.Instance}}"
+                    IconWidth="{Binding DataContext.ItemWidth, RelativeSource={RelativeSource AncestorType=local:ItemCanvasControl}}"
+                    IconHeight="{Binding DataContext.ItemHeight, RelativeSource={RelativeSource AncestorType=local:ItemCanvasControl}}"
+                    BadgeFontSize="{Binding DataContext.BadgeFontSize, RelativeSource={RelativeSource AncestorType=local:ItemCanvasControl}}" />
+            </DataTemplate>
+        </ItemsControl.ItemTemplate>
+    </ItemsControl>
+</UserControl>
