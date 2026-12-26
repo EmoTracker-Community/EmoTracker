@@ -20,6 +20,28 @@ namespace EmoTracker.SourceGenerators.Tests
             typeof(ItemCanvasHeadlessApp));
 
         [Fact]
+        public void PositionChange_RemeasuresTheBox()
+        {
+            Run(() =>
+            {
+                var panel = new ItemCanvasPanel();
+                var box = Box(0, 0, 32, 32);
+                panel.Children.Add(box);
+                panel.Measure(Size.Infinity);
+                panel.Arrange(new Rect(panel.DesiredSize));
+
+                Assert.True(panel.IsMeasureValid);
+                Assert.Equal(32, panel.DesiredSize.Width);
+
+                Canvas.SetLeft(box, 40);
+
+                Assert.False(panel.IsMeasureValid);
+                panel.Measure(Size.Infinity);
+                Assert.Equal(72, panel.DesiredSize.Width);
+            });
+        }
+
+        [Fact]
         public void DesiredSize_RunsFromOriginToTheFarEdge()
         {
             Run(() =>

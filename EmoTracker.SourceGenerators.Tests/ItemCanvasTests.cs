@@ -1,6 +1,7 @@
 using EmoTracker.Data.Layout;
 using EmoTracker.Data.Sessions;
 using Newtonsoft.Json.Linq;
+using NLua;
 using System.Linq;
 using Xunit;
 
@@ -135,6 +136,100 @@ namespace EmoTracker.SourceGenerators.Tests
             {
                 src.Dispose();
             }
+        }
+
+        [Fact]
+        public void ItemCanvas_Lua_AddsRemovesReplacesAndMoves()
+        {
+            var src = new TrackerState("item-canvas-lua");
+            try
+            {
+                var bow = Register("bow", "Bow", src);
+                Register("hammer", "Hammer", src);
+
+                var layout = new Layout();
+                layout.OwnerState = src;
+                bool loaded = layout.Load(JObject.Parse(@"
+                {
+                  ""type"": ""item_canvas"",
+                  ""uid"": ""gear"",
+                  ""items"": [ { ""item"": ""bow"", ""x"": 1, ""y"": 2 } ]
+                }"), null);
+                Assert.True(loaded);
+                src.Layouts.AddLayoutFromFork("items", layout);
+                var canvas = Assert.IsType<ItemCanvas>(layout.Root);
+
+                using (var lua = new Lua())
+                {
+                    lua["canvas"] = canvas;
+                    // Indexes are 1-based. Assign Code, X, and Y on the
+                    // entry. A bad code leaves the entry unchanged.
+                    lua.DoString(@"
+                        local added = canvas:AddItem('hammer', 12, 4)
+                        if added ~= 2 then error('add ' .. tostring(added)) end
+                        local placed = canvas:GetItemAt(added)
+                        placed.X = 40
+                        placed.Y = 7
+                        if placed.X ~= 40 or placed.Y ~= 7 then error('coords') end
+                        if placed.Code ~= 'hammer' then error('added code') end
+                        if canvas:RemoveItem(1) ~= true then error('remove index') end
+                        if canvas:AddItem('missing', 0, 0) ~= false then error('missing add') end
+                        if canvas:RemoveItem(1.5) ~= false then error('fractional index') end
+                        local only = canvas:GetItemAt(1)
+                        only.X = 3
+                        only.Y = 9
+                        only.Code = 'bow'
+                        if only.Code ~= 'bow' then error('code') end
+                        local ok = pcall(function() only.Code = 'missing' end)
+                        if ok then error('missing code should fail') end
+                        if only.Code ~= 'bow' then error('code rolled back') end
+                    ");
+                }
+
+                Assert.Equal(1, canvas.ItemCount);
+                var placed = canvas.GetItemAt(1);
+                Assert.Same(bow, placed.Item);
+                Assert.Equal("bow", placed.Code);
+                Assert.Equal(3, placed.X);
+                Assert.Equal(9, placed.Y);
+                Assert.Null(canvas.GetItemAt(0));
+                Assert.Null(canvas.GetItemAt(2));
+
+                var fork = src.Fork("item-canvas-lua-fork");
+                try
+                {
+                    var forked = Assert.IsType<ItemCanvas>(fork.Layouts.FindLayout("items").Root);
+                    Assert.Equal(1, forked.ItemCount);
+                    var forkedItem = forked.GetItemAt(1);
+                    Assert.Equal(3, forkedItem.X);
+                    Assert.Equal(9, forkedItem.Y);
+                    Assert.NotSame(bow, forkedItem.Item);
+                    Assert.Equal("bow", forkedItem.Code);
+                    var forkedBow = Assert.IsType<EmoTracker.Data.Items.ToggleItem>(forkedItem.Item);
+                    Assert.Equal(bow.DefinitionId, forkedBow.DefinitionId);
+                    Assert.Same(fork, forkedBow.OwnerState);
+                    Assert.Same(bow, canvas.GetItemAt(1).Item);
+                }
+                finally
+                {
+                    fork.Dispose();
+                }
+            }
+            finally
+            {
+                src.Dispose();
+            }
+        }
+
+        static EmoTracker.Data.Items.ToggleItem Register(string code, string name, TrackerState state)
+        {
+            var item = new EmoTracker.Data.Items.ToggleItem { Name = name };
+            item.OwnerState = state;
+            item.AddProvidedCodes(code);
+            state.Items.RegisterItem(item);
+            state.Items.BuildCodeIndex();
+            state.RegisterModel(item);
+            return item;
         }
     }
 }

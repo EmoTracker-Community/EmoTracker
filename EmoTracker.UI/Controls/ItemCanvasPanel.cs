@@ -12,6 +12,14 @@ namespace EmoTracker.UI.Controls
     /// </summary>
     public class ItemCanvasPanel : Panel
     {
+        static ItemCanvasPanel()
+        {
+            // A coordinate change has to remeasure. Desired size runs out to
+            // the far icon, and a stock panel does not watch Canvas.Left.
+            AffectsParentMeasure<ItemCanvasPanel>(Canvas.LeftProperty, Canvas.TopProperty);
+            AffectsParentArrange<ItemCanvasPanel>(Canvas.LeftProperty, Canvas.TopProperty);
+        }
+
         protected override Size MeasureOverride(Size availableSize)
         {
             double right = 0;

@@ -20,6 +20,14 @@ namespace EmoTracker.Data.Layout
     /// <c>x</c> and <c>y</c> land on the icon. Entries live in <c>items</c>
     /// as <c>{ "item", "x", "y" }</c>.
     /// </para>
+    /// <para>
+    /// Lua reaches a canvas with <c>Layout:FindElement(uid)</c>. Indexes are
+    /// 1-based. A string selects the first icon that provides that code.
+    /// <c>AddItem</c> returns the new index, or false when the code or item
+    /// does not resolve. <c>RemoveItem</c> returns false when nothing matches.
+    /// An entry's <c>Code</c>, <c>X</c>, and <c>Y</c> are assigned directly.
+    /// Assigning <c>Code</c> looks up that pack item and leaves the coordinates.
+    /// </para>
     /// </summary>
     [JsonTypeTags("item_canvas", "itemcanvas")]
     public partial class ItemCanvas : LayoutItem
@@ -55,6 +63,23 @@ namespace EmoTracker.Data.Layout
         {
             mItemCanvas?.ResolveTargets();
             NotifyPropertyChanged(nameof(Data));
+        }
+
+        public int ItemCount => mItemCanvas?.ItemCount ?? 0;
+
+        public object AddItem(object itemOrCode, double x, double y)
+        {
+            return mItemCanvas?.AddItem(itemOrCode, x, y) ?? false;
+        }
+
+        public bool RemoveItem(object indexOrItem)
+        {
+            return mItemCanvas != null && mItemCanvas.RemoveItem(indexOrItem);
+        }
+
+        public Data.Items.CanvasItem GetItemAt(int index)
+        {
+            return mItemCanvas?.GetItemAt(index);
         }
     }
 }
