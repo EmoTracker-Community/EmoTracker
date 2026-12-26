@@ -77,7 +77,13 @@ namespace EmoTracker.Data.AutoTracking
         public void MarkDirty()
         {
             lock (this)
+            {
                 mForceCallback = true;
+                // Start and reconnect call this so the next poll does not
+                // wait out Period. A callback that returns false also leaves
+                // mForceCallback set, but that retry uses the stamp.
+                mLastUpdate = default;
+            }
         }
 
         [LuaHide]
@@ -88,9 +94,9 @@ namespace EmoTracker.Data.AutoTracking
             now = DateTime.UtcNow;
             lock (this)
             {
-                if (mForceCallback)
-                    return true;
-
+                // mForceCallback still means "invoke even if no value
+                // changed". It does not skip Period. A callback that
+                // returns false would otherwise run on every 30 ms tick.
                 if (mLastUpdate == default || mLastUpdate > now)
                     return true;
 
@@ -174,12 +180,14 @@ namespace EmoTracker.Data.AutoTracking
                         result = scripts.RaiseVariableWatch(liveCallback, new VariableStore(snapshot), changedCopy);
                     }
 
-                    bool succeeded = result != null && result.Length > 0
-                        && result[0] != null && !(result[0] is bool ok && !ok);
+                    // No return, and an explicit nil, are success. Only
+                    // `return false` asks for another callback.
+                    bool returnedFalse = result != null && result.Length > 0
+                        && result[0] is bool declined && !declined;
                     lock (this)
                     {
-                        mForceCallback = !succeeded;
-                        if (succeeded)
+                        mForceCallback = returnedFalse;
+                        if (!returnedFalse)
                             mCallbackError = null;
                     }
                 }
