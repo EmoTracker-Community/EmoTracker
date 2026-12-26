@@ -270,10 +270,10 @@ Verified in the synthetic pack: `ToggleItem` (non-loop + loop + consuming), `Con
 provisioning). Plus accessibility gating (multi-code AND, key counts, always-inspect) and
 a save/load round-trip.
 
-### Layout element coverage (all 17 concrete types)
+### Layout element coverage (all 18 concrete types)
 The `smoke_all_item_types` pack's `layouts/smoke_layouts.json` builds `tracker_all_types`,
 which nests **every** layout element type: `ArrayPanel`, `ButtonPopup`, `CanvasPanel`,
-`Container`, `DockPanel`, `GroupBox`, `Image`, `Item`, `ItemGrid`, `LastClearedLocation`,
+`Container`, `DockPanel`, `GroupBox`, `Image`, `Item`, `ItemCanvas`, `ItemGrid`, `LastClearedLocation`,
 `LayoutReference`, `MapPanel`, `RecentPinnedLocations`, `ScrollPanel`, `TabPanel`,
 `TextBlock`, `ViewBox`. A `get_layout_tree` MCP tool walks the parsed tree and asserts each
 type loads and is structurally valid, and `capture_main_window` confirms it renders to a

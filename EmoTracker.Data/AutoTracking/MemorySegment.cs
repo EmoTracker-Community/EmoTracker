@@ -239,7 +239,14 @@ namespace EmoTracker.Data.AutoTracking
 
         public void MarkDirty()
         {
-            Dirty = true;
+            lock (this)
+            {
+                mbDirty = true;
+                // Start and reconnect call this so the next poll does not
+                // wait out Period. A callback that returns false also leaves
+                // Dirty set, but that retry uses the stamp below.
+                mLastUpdate = default;
+            }
         }
 
         [LuaHide]
@@ -250,19 +257,19 @@ namespace EmoTracker.Data.AutoTracking
                 if (Frozen)
                     return false;
 
-                if (Dirty)
+                // First poll, or MarkDirty after start/reconnect. Dirty alone
+                // does not skip Period: a title-screen `return false` would
+                // otherwise read again on every 30 ms tick.
+                if (mLastUpdate.ToBinary() == 0)
                     return true;
 
-                if (mLastUpdate.ToBinary() != 0)
-                {
-                    // A backwards clock would otherwise skip this segment
-                    // until wall time catches the stamp.
-                    if (mLastUpdate > now)
-                        return true;
+                // A backwards clock would otherwise skip this segment
+                // until wall time catches the stamp.
+                if (mLastUpdate > now)
+                    return true;
 
-                    if ((now - mLastUpdate).CompareTo(TimeSpan.FromMilliseconds(Period)) < 0)
-                        return false;
-                }
+                if ((now - mLastUpdate).CompareTo(TimeSpan.FromMilliseconds(Period)) < 0)
+                    return false;
 
                 return true;
             }
@@ -325,7 +332,8 @@ namespace EmoTracker.Data.AutoTracking
 
                     // Stamp the throttling timer so ShouldUpdate skips
                     // re-reading until at least mPeriod ms have elapsed.
-                    mLastUpdate = DateTime.Now;
+                    lock (this)
+                        mLastUpdate = DateTime.Now;
 
                     return MemoryUpdateResult.Success;
                 }

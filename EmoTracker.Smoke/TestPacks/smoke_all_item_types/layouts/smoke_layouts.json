@@ -82,6 +82,15 @@
                     "uid": "smoke_itemgrid",
                     "rows": [ [ "smoke_bow", "smoke_key" ] ]
                   },
+                  {
+                    "type": "item_canvas",
+                    "uid": "smoke_item_canvas",
+                    "item_size": 16,
+                    "items": [
+                      { "item": "smoke_bow", "x": 0, "y": 0 },
+                      { "item": "smoke_key", "x": 24, "y": 8 }
+                    ]
+                  },
                   { "type": "item", "uid": "smoke_single_item", "item": "smoke_sword" },
                   { "type": "layout", "key": "shared_item_grid" }
                 ]

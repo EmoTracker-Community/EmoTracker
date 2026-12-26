@@ -720,6 +720,8 @@ namespace EmoTracker.Data.Sessions
             // grid-specific post-construction trigger.
             if (node is EmoTracker.Data.Layout.ItemGrid itemGrid)
                 itemGrid.ResolveRowsAgainstOwnerState();
+            if (node is EmoTracker.Data.Layout.ItemCanvas itemCanvas)
+                itemCanvas.ResolveItemsAgainstOwnerState();
 
             switch (node)
             {

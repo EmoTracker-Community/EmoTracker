@@ -165,7 +165,7 @@ public static class FullItemTypeTier
         string[] expected =
         {
             "ArrayPanel", "ButtonPopup", "CanvasPanel", "Container", "DockPanel",
-            "GroupBox", "Image", "Item", "ItemGrid", "LastClearedLocation",
+            "GroupBox", "Image", "Item", "ItemCanvas", "ItemGrid", "LastClearedLocation",
             "LayoutReference", "MapPanel", "RecentPinnedLocations", "ScrollPanel",
             "TabPanel", "TextBlock", "ViewBox"
         };

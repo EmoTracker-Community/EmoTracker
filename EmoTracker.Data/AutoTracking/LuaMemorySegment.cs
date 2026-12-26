@@ -1,8 +1,10 @@
 using EmoTracker.Core.DataModel;
 using EmoTracker.Core.Services;
+using EmoTracker.Core.Services.Backends;
 using EmoTracker.Data.Scripting;
 using NLua;
 using System;
+using System.Threading;
 
 namespace EmoTracker.Data.AutoTracking
 {
@@ -41,9 +43,14 @@ namespace EmoTracker.Data.AutoTracking
         // the segment forks (see ScriptManager.RewireForkedLuaSegment).
         LuaFunction mCallback;
         // Last callback exception reported to the pack log. A throw leaves
-        // the segment dirty, so the next poll runs the callback again.
+        // the segment dirty, so a later poll runs the callback again.
         // The same exception is written once, until a call succeeds.
         string mCallbackError;
+        // 1 while a UI callback is queued or running. A poll that arrives
+        // in that window sets mCallbackNeeded instead of posting another
+        // invoke; the UI thread is what packs block on with live SNI reads.
+        int mCallbackQueued;
+        int mCallbackNeeded;
 
         public LuaFunction Callback
         {
@@ -68,47 +75,100 @@ namespace EmoTracker.Data.AutoTracking
             if (scripts == null) return;
             if (mCallback == null) return;
 
+            // The read buffer already holds the latest bytes. If a callback
+            // is queued or running, ask it to run once more when it returns
+            // instead of stacking another UI job per poll.
+            Interlocked.Exchange(ref mCallbackNeeded, 1);
+            if (Interlocked.CompareExchange(ref mCallbackQueued, 1, 0) != 0)
+                return;
+
+            PostSegmentCallback(state, scripts);
+        }
+
+        void PostSegmentCallback(Sessions.TrackerState state, ScriptManager scripts)
+        {
+            if (DispatchService.Backend == null)
+            {
+                Interlocked.Exchange(ref mCallbackQueued, 0);
+                return;
+            }
+
             // Memory polling fires on a worker thread. The callback may
             // mutate items / locations, both of which expect UI-thread
-            // affinity for INPC + accessibility-refresh dispatch. Marshal
-            // through the dispatcher and wrap in a SuspendRefreshScope so
-            // a single batch of mutations triggers one refresh.
-            Dispatch.BeginInvoke(() =>
-            {
-                try
-                {
-                    // Re-read mCallback at execution time. A pack reload
-                    // between the queue-time check above and now would have
-                    // torn down our Lua state and called Dispose() on this
-                    // segment (which nulls mCallback). Invoking SafeCall
-                    // with a LuaFunction whose underlying state is closed
-                    // hangs the UI thread inside NLua — issue #93.
-                    var liveCallback = mCallback;
-                    if (liveCallback == null) return;
-                    if (!scripts.IsLuaLoaded) return;
-                    object[] result;
-                    using (new LocationDatabase.SuspendRefreshScope(state.Locations))
-                    {
-                        result = scripts.SafeCall(liveCallback, this);
-                    }
-                    bool succeeded = result != null && result.Length > 0
-                        && result[0] != null && !(result[0] is bool b && !b);
-                    if (succeeded)
-                    {
-                        Dirty = false;
-                        mCallbackError = null;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    string text = ex.GetType().FullName + ": " + ex.Message;
-                    if (string.Equals(mCallbackError, text, StringComparison.Ordinal))
-                        return;
+            // affinity for INPC + accessibility-refresh dispatch.
+            Dispatch.BeginInvoke(() => RunSegmentCallback(state, scripts));
+        }
 
-                    scripts.OutputException(ex);
-                    mCallbackError = text;
+        void RunSegmentCallback(Sessions.TrackerState state, ScriptManager scripts)
+        {
+            // Drop the flag before the call so a poll that lands during it
+            // is visible to the check below. Clearing it afterwards would
+            // discard that poll.
+            Interlocked.Exchange(ref mCallbackNeeded, 0);
+            try
+            {
+                InvokeSegmentCallback(state, scripts);
+            }
+            finally
+            {
+                Interlocked.Exchange(ref mCallbackQueued, 0);
+                if (Volatile.Read(ref mCallbackNeeded) == 1
+                    && Interlocked.CompareExchange(ref mCallbackQueued, 1, 0) == 0)
+                {
+                    PostSegmentCallback(state, scripts);
                 }
-            });
+            }
+        }
+
+        void InvokeSegmentCallback(Sessions.TrackerState state, ScriptManager scripts)
+        {
+            try
+            {
+                // Re-read mCallback at execution time. A pack reload
+                // between the queue-time check above and now would have
+                // torn down our Lua state and called Dispose() on this
+                // segment (which nulls mCallback). Invoking SafeCall
+                // with a LuaFunction whose underlying state is closed
+                // hangs the UI thread inside NLua — issue #93.
+                var liveCallback = mCallback;
+                if (liveCallback == null) return;
+                if (!scripts.IsLuaLoaded) return;
+                object[] result;
+                using (new LocationDatabase.SuspendRefreshScope(state.Locations))
+                {
+                    result = scripts.SafeCall(liveCallback, this);
+                }
+
+                // Pack callbacks usually fall off the end. SafeCall reports
+                // that, and an explicit `return nil`, as no value. Only
+                // `return false` means the snapshot was not accepted, so
+                // the next poll on Period runs the callback again even
+                // when the bytes are unchanged.
+                bool returnedFalse = result != null && result.Length > 0
+                    && result[0] is bool declined && !declined;
+                if (returnedFalse)
+                {
+                    Dirty = true;
+                }
+                else
+                {
+                    Dirty = false;
+                    mCallbackError = null;
+                }
+            }
+            catch (Exception ex)
+            {
+                // The new bytes are already in the read buffer. Without
+                // leaving Dirty set, the next poll sees no difference and
+                // this callback never runs again.
+                Dirty = true;
+                string text = ex.GetType().FullName + ": " + ex.Message;
+                if (string.Equals(mCallbackError, text, StringComparison.Ordinal))
+                    return;
+
+                scripts.OutputException(ex);
+                mCallbackError = text;
+            }
         }
 
         protected override void OnForked(ModelTypeBase source)

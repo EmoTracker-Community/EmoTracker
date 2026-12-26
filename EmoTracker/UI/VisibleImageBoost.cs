@@ -71,6 +71,13 @@ namespace EmoTracker.UI
                         }
                     }
                     break;
+                case ItemCanvas canvas:
+                    if (canvas.Data?.Items != null)
+                    {
+                        foreach (var entry in canvas.Data.Items)
+                            Queue(entry?.Item?.Icon, priority);
+                    }
+                    break;
                 case TabPanel panel:
                     if (panel.Tabs != null)
                     {

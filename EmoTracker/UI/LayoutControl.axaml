@@ -513,6 +513,30 @@
             </LayoutTransformControl>
         </DataTemplate>
 
+        <!-- ItemCanvasPanel sizes itself from (0,0) to the far edge of the icons.
+             width/height, when set, are that unscaled box. A parent viewbox
+             measures the box with no constraint and scales it uniformly. -->
+        <DataTemplate DataType="layout:ItemCanvas">
+            <LayoutTransformControl Margin="{Binding Margin, Converter={x:Static converters:StringToThicknessConverter.Instance}}"
+                                    HorizontalAlignment="{Binding HorizontalAlignment, Converter={x:Static converters:TrivialEnumConverter.Instance}}"
+                                    VerticalAlignment="{Binding VerticalAlignment, Converter={x:Static converters:TrivialEnumConverter.Instance}}">
+                <LayoutTransformControl.LayoutTransform>
+                    <ScaleTransform ScaleX="{Binding EffectiveScale}" ScaleY="{Binding EffectiveScale}" />
+                </LayoutTransformControl.LayoutTransform>
+                <Grid Width="{Binding Width, Converter={x:Static converters:NegativeToNaNDoubleConverter.Instance}}"
+                      Height="{Binding Height, Converter={x:Static converters:NegativeToNaNDoubleConverter.Instance}}"
+                      IsHitTestVisible="{Binding HitTestVisible}"
+                      MinWidth="{Binding MinWidth, Converter={x:Static converters:NegativeToZeroDoubleConverter.Instance}}"
+                      MinHeight="{Binding MinHeight, Converter={x:Static converters:NegativeToZeroDoubleConverter.Instance}}"
+                      MaxWidth="{Binding MaxWidth, Converter={x:Static converters:NegativeToInfinityDoubleConverter.Instance}}"
+                      MaxHeight="{Binding MaxHeight, Converter={x:Static converters:NegativeToInfinityDoubleConverter.Instance}}"
+                      Effect="{Binding DropShadow, Converter={x:Static converters:BoolToDropShadowEffectConverter.Instance}}"
+                      ClipToBounds="False">
+                    <local:ItemCanvasControl DataContext="{Binding Data}" ClipToBounds="False" />
+                </Grid>
+            </LayoutTransformControl>
+        </DataTemplate>
+
         <DataTemplate DataType="layout:Item">
             <LayoutTransformControl Margin="{Binding Margin, Converter={x:Static converters:StringToThicknessConverter.Instance}}"
                                     HorizontalAlignment="{Binding HorizontalAlignment, Converter={x:Static converters:TrivialEnumConverter.Instance}}"
